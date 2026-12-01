@@ -11,7 +11,8 @@
     "prebuild": "node scripts/copy-ort.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "harness": "rolldown scripts/automask/harness.ts --platform node --format esm --external @huggingface/transformers --external sharp --file node_modules/.cache/automask/harness.mjs && node node_modules/.cache/automask/harness.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
