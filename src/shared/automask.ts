@@ -172,6 +172,39 @@ const countOn = (m: Uint8Array) => {
   return n;
 };
 
+/** Fill polygons (even-odd, pixel centres) into a width×height mask, coordinates scaled by `scale`. */
+export function rasterisePolygons(polygons: Array<Array<[number, number]>>, width: number, height: number, scale = 1): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  for (const poly of polygons) {
+    if (poly.length < 3) continue;
+    const one = new Uint8Array(width * height);
+    const pts = poly.map(([x, y]) => [x * scale, y * scale]);
+    let minY = Infinity, maxY = -Infinity;
+    for (const [, y] of pts) {
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    const crossings: number[] = [];
+    for (let row = Math.max(0, Math.floor(minY)); row <= Math.min(height - 1, Math.ceil(maxY)); row++) {
+      const cy = row + 0.5;
+      crossings.length = 0;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i];
+        const [xj, yj] = pts[j];
+        if (yi > cy !== yj > cy) crossings.push(xi + ((cy - yi) / (yj - yi)) * (xj - xi));
+      }
+      crossings.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < crossings.length; k += 2) {
+        const from = Math.max(0, Math.ceil(crossings[k] - 0.5));
+        const to = Math.min(width - 1, Math.floor(crossings[k + 1] - 0.5));
+        for (let x = from; x <= to; x++) one[row * width + x] ^= 1;
+      }
+    }
+    for (let i = 0; i < mask.length; i++) mask[i] |= one[i];
+  }
+  return mask;
+}
+
 // ------------------------------------------------------------------------------ image helpers
 
 /**

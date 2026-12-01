@@ -40,7 +40,8 @@ const GROUPS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Moving around',
     rows: [
       ['← / →', 'Previous / next image'],
-      ['Enter', 'Mark the image done and go to the next'],
+      ['Enter', 'Mark the image done and go to the next (accepts a flagged outline)'],
+      ['X', 'Skip the image and go to the next (rejects it, e.g. a damaged specimen)'],
       ['Scroll', 'Zoom in and out'],
       ['Space+drag, middle-drag', 'Pan'],
       ['F', 'Fit the image to the window'],

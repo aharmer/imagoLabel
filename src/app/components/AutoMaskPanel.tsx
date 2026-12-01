@@ -5,6 +5,7 @@ import {
   interruptedRun,
   outline,
   pauseAutoMask,
+  resetAutoMaskRun,
   spread,
   startAutoMask,
   useAutoMaskRun,
@@ -29,7 +30,7 @@ function useAutoCounts() {
       if (autoEligible(s)) candidates++;
       else if (s.status === 'needs-review') review++;
       else if (s.status === 'auto-masked') auto++;
-      else if (s.status === 'done' && s.annotations > 0) reference++;
+      else if (s.status === 'done' && s.annotations > 0 && !s.auto) reference++;
     }
     return { candidates, review, auto, reference };
   }, [images, summaries]);
@@ -52,6 +53,8 @@ export function AutoMaskPanel() {
   const { setFilter, goTo } = useStore.getState();
   const busy = run.phase === 'running' || run.phase === 'pausing';
   const canResume = !busy && counts.candidates > 0 && (run.phase === 'paused' || (run.phase === 'idle' && interruptedRun(folderName)));
+  // A finished run's numbers belong to the folder it ran in.
+  useEffect(() => resetAutoMaskRun(), [folderName]);
 
   function reviewFlagged() {
     const { images, project } = useStore.getState();

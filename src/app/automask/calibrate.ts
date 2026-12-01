@@ -1,7 +1,6 @@
 // How well automatic outlining agrees with outlines a person has already drawn. Runs the method on
 // images marked done and compares; never changes those images.
-import { boxIou, boxOf, maskIou } from '../../shared/automask';
-import { rasterisePolygons } from '../../shared/automaskModels';
+import { boxIou, boxOf, maskIou, rasterisePolygons } from '../../shared/automask';
 import { useStore } from '../store';
 import type { AutoMaskSettings } from '../project/types';
 import { ENCODE_SIZE } from '../segment/segmenter';

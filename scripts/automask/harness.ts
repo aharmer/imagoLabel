@@ -15,8 +15,8 @@ import { basename, extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AutoModel, AutoProcessor, AutoTokenizer, Owlv2ForObjectDetection, RawImage, env, type Tensor } from '@huggingface/transformers';
 import sharp from 'sharp';
-import { AUTO_MASK_DEFAULTS, autoSegment, resizeArea, reviewReason, type Box, type Picture } from '../../src/shared/automask';
-import { OWL_DTYPES, OWL_REPO, SAM_DTYPES, SAM_REPO, maskToPolygon, owlDetect, owlTextInputs, rasterisePolygons, samRunner } from '../../src/shared/automaskModels';
+import { AUTO_MASK_DEFAULTS, autoSegment, rasterisePolygons, resizeArea, reviewReason, type Box, type Picture } from '../../src/shared/automask';
+import { OWL_DTYPES, OWL_REPO, SAM_DTYPES, SAM_REPO, maskToPolygon, owlDetect, owlTextInputs, samRunner } from '../../src/shared/automaskModels';
 
 const { values: args } = parseArgs({
   options: {
