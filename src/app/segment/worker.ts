@@ -1,9 +1,13 @@
 // Runs SAM 2.1 off the main thread. The heavy image encoder runs once per image (on the GPU when
 // possible); each click only runs the small mask decoder, which always runs on the CPU.
-import { AutoModel, AutoProcessor, RawImage, Tensor } from '@huggingface/transformers';
+import { AutoModel, AutoProcessor, AutoTokenizer, Owlv2ForObjectDetection, RawImage, Tensor } from '@huggingface/transformers';
+import { AUTO_MASK_DEFAULTS, autoSegment, reviewReason } from '../../shared/automask';
+import { OWL_DTYPES, OWL_REPO, SAM_DTYPES, SAM_REPO, maskToPolygon, owlDetect, owlTextInputs, samRunner } from '../../shared/automaskModels';
 import { addMask, candidateMasks, fillHoles, keepBestRegion, simplifyRing, subtractMask, traceOuterContour, upsampleMask } from '../../shared/mask';
+import { InferenceSession } from 'onnxruntime-web/webgpu';
 import { configureOnnxRuntime } from '../../shared/ort';
-import type { Device, FromSegmentWorker, PromptPoint, Region, SegmentResult, ToSegmentWorker } from './protocol';
+import { removeDoubles } from './noDoubles';
+import type { AutoMaskOptions, AutoMaskReply, Device, FromSegmentWorker, PromptPoint, Region, SegmentResult, ToSegmentWorker } from './protocol';
 
 interface WorkerScope {
   postMessage(message: FromSegmentWorker): void;
@@ -14,11 +18,19 @@ const post = (message: FromSegmentWorker) => scope.postMessage(message);
 
 configureOnnxRuntime();
 
-const MODEL = {
-  repo: 'onnx-community/sam2.1-hiera-small-ONNX',
-  gpu: { vision_encoder: 'fp16', prompt_encoder_mask_decoder: 'fp32' },
-  cpu: { vision_encoder: 'q8', prompt_encoder_mask_decoder: 'q8' },
-} as const;
+/**
+ * OWLv2 uses double precision for one step, which the browser's ONNX Runtime cannot run, so its
+ * model bytes are rewritten to float just before its session is created (see noDoubles.ts). This is
+ * the same InferenceSession that Transformers.js imports.
+ */
+let rewriteDoubles = false;
+const createSession = InferenceSession.create.bind(InferenceSession) as (...args: unknown[]) => Promise<InferenceSession>;
+(InferenceSession as unknown as { create: (...args: unknown[]) => Promise<InferenceSession> }).create = (model: unknown, ...rest: unknown[]) => {
+  if (rewriteDoubles && model instanceof Uint8Array) removeDoubles(model);
+  return createSession(model, ...rest);
+};
+
+const MODEL = { repo: SAM_REPO, gpu: SAM_DTYPES.gpu, cpu: SAM_DTYPES.cpu } as const;
 /** Encoded images kept in memory (~16 MB each), so returning to a recent image is instant. */
 const MAX_ENCODED = 6;
 /** Polygon simplification tolerance, in pixels of the encoded picture (≤1024 px on its long side). */
@@ -54,10 +66,10 @@ const promptSignature = (points: PromptPoint[], box: Region | null) => [
 
 const isPrefix = (a: string[], b: string[]) => a.every((v, i) => v === b[i]);
 
-async function load(target: Device) {
+function progressReporter() {
   const files = new Map<string, { loaded: number; total: number }>();
   let lastPost = 0;
-  const progress_callback = (p: any) => {
+  return (p: any) => {
     if (p.status !== 'progress' || !p.file) return;
     files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
     if (performance.now() - lastPost < 150) return;
@@ -70,6 +82,10 @@ async function load(target: Device) {
     }
     post({ type: 'progress', loaded, total });
   };
+}
+
+async function load(target: Device) {
+  const progress_callback = progressReporter();
   await model?.dispose?.();
   encoded.clear();
   current = null;
@@ -103,23 +119,31 @@ async function init(preferGpu: boolean) {
   await load('wasm');
 }
 
-async function encode(key: string, bitmap: ImageBitmap, region: Region) {
+function pixels(bitmap: ImageBitmap) {
   const { width, height } = bitmap;
   const ctx = new OffscreenCanvas(width, height).getContext('2d')!;
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
-  const raw = new RawImage(ctx.getImageData(0, 0, width, height).data, width, height, 4).rgb();
-  const inputs = await processor(raw);
-  let embeddings: Record<string, Tensor>;
+  return ctx.getImageData(0, 0, width, height).data;
+}
+
+async function embed(inputs: any): Promise<Record<string, Tensor>> {
   try {
-    embeddings = await model.get_image_embeddings(inputs);
+    return await model.get_image_embeddings(inputs);
   } catch (err) {
     if (device !== 'webgpu') throw err;
     // Some GPUs/drivers fail at run time rather than load time; the CPU always works.
     console.warn('WebGPU encoding failed; switching to CPU.', err);
     await load('wasm');
-    embeddings = await model.get_image_embeddings(inputs);
+    return model.get_image_embeddings(inputs);
   }
+}
+
+async function encode(key: string, bitmap: ImageBitmap, region: Region) {
+  const { width, height } = bitmap;
+  const raw = new RawImage(pixels(bitmap), width, height, 4).rgb();
+  const inputs = await processor(raw);
+  const embeddings = await embed(inputs);
   encoded.delete(key);
   encoded.set(key, { embeddings, inputs, region, width, height });
   while (encoded.size > MAX_ENCODED) encoded.delete(encoded.keys().next().value!);
@@ -222,6 +246,66 @@ async function segment(key: string, points: PromptPoint[], box: Region | null, l
   };
 }
 
+// OWLv2 text detection for automatic outlining: loaded the first time it is asked for.
+let owl: { model: any; tokenizer: any; device: Device } | null = null;
+const owlText = new Map<string, any>();
+
+async function owlFor(prompts: string[]) {
+  if (!owl || owl.device !== device) {
+    await owl?.model.dispose?.();
+    const progress_callback = progressReporter();
+    const tokenizer = owl?.tokenizer ?? (await AutoTokenizer.from_pretrained(OWL_REPO, { progress_callback }));
+    rewriteDoubles = true;
+    const owlModel = await Owlv2ForObjectDetection.from_pretrained(OWL_REPO, {
+      device,
+      dtype: device === 'webgpu' ? OWL_DTYPES.gpu : OWL_DTYPES.cpu,
+      progress_callback,
+    }).finally(() => {
+      rewriteDoubles = false;
+    });
+    owl = { model: owlModel, tokenizer, device };
+    owlText.clear();
+  }
+  const key = prompts.join('|');
+  if (!owlText.has(key)) owlText.set(key, owlTextInputs(owl.tokenizer, prompts));
+  return { model: owl.model, text: owlText.get(key) };
+}
+
+/** Outline the main object of a whole image. Nothing is cached, so clicked images stay encoded. */
+async function autoMask(bitmap: ImageBitmap, imageWidth: number, imageHeight: number, options: AutoMaskOptions): Promise<AutoMaskReply> {
+  const { width, height } = bitmap;
+  const data = pixels(bitmap);
+  const inputs = await processor(new RawImage(data, width, height, 4).rgb());
+  const embeddings = await embed(inputs);
+  try {
+    const picture = { data, width, height, channels: 4 };
+    const prompts = options.prompts?.map((p) => p.trim()).filter(Boolean) ?? [];
+    let detections = null;
+    if (prompts.length) {
+      const detector = await owlFor(prompts);
+      detections = await owlDetect(detector.model, detector.text, picture);
+    }
+    const config = { ...AUTO_MASK_DEFAULTS, ...options.config };
+    const result = await autoSegment(picture, samRunner(model, processor, embeddings, inputs, width, height), detections, config, width / imageWidth);
+    const polygon = result.mask ? maskToPolygon(result.mask, width, height, imageWidth, imageHeight) : [];
+    const usable = polygon.length >= 3;
+    const flags = usable || result.flags.includes('no_box') ? result.flags : [...result.flags, 'no_box'];
+    const needsReview = result.needsReview || !usable;
+    return {
+      polygon: usable ? polygon : [],
+      needsReview,
+      flags,
+      reason: reviewReason({ ...result, flags, needsReview }),
+      score: result.score,
+      confirmed: result.confirmed,
+      status: result.status,
+      method: detections ? 'hybrid+text' : 'hybrid',
+    };
+  } finally {
+    for (const t of Object.values(embeddings)) t.dispose?.();
+  }
+}
+
 // Handle one message at a time; the page decides the order (clicks before background work).
 let queue = Promise.resolve();
 scope.onmessage = (event) => {
@@ -234,6 +318,8 @@ scope.onmessage = (event) => {
       } else if (msg.type === 'encode') {
         await encode(msg.key, msg.bitmap, msg.region);
         post({ type: 'encoded', id: msg.id });
+      } else if (msg.type === 'automask') {
+        post({ type: 'automasked', id: msg.id, result: await autoMask(msg.bitmap, msg.imageWidth, msg.imageHeight, msg.options) });
       } else if (!encoded.has(msg.key)) {
         post({ type: 'error', id: msg.id, message: 'Image is not encoded', notEncoded: true });
       } else {

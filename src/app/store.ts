@@ -7,10 +7,13 @@ import {
   newProject,
   nextClassColor,
   type Annotation,
+  type AutoInfo,
+  type AutoMaskSettings,
   type BoxShape,
   type ClassDef,
   type ImageDoc,
   type ImageStatus,
+  type ImageSummary,
   type ProjectFile,
   type Shape,
 } from './project/types';
@@ -94,8 +97,26 @@ interface State {
   setStatus(status: ImageStatus): void;
 
   addClass(name: string): ClassDef;
+  /** Add several classes at once (e.g. from a list in a file); names are used as given. */
+  addClasses(names: string[]): ClassDef[];
   updateClass(id: string, patch: Partial<Pick<ClassDef, 'name' | 'color'>>): void;
   deleteClass(id: string): void;
+
+  /** Change the status of any image, open or not. */
+  setImageStatus(name: string, status: ImageStatus): Promise<void>;
+  /**
+   * Store an automatic outline, unless a person has worked on the image meanwhile (it has
+   * annotations, a final status, or was outlined automatically before). Returns whether it was saved.
+   */
+  saveAutoResult(name: string, result: { width: number; height: number; status: ImageStatus; annotations: Annotation[]; auto: AutoInfo }): Promise<boolean>;
+  /** An image's annotations as last saved or edited (null if it has none). */
+  readDoc(name: string): Promise<ImageDoc | null>;
+  /**
+   * Give every outline in these images a class (null removes it), leaving their status alone.
+   * Reports how many outlines changed and how many of the images had no outlines to label.
+   */
+  labelImages(names: string[], classId: string | null, onProgress?: (done: number) => void): Promise<{ outlines: number; empty: number }>;
+  updateAutoMaskSettings(patch: Partial<AutoMaskSettings>): void;
 
   /** Write imported annotations into the project, adding any classes they need. */
   applyImport(docs: ImageDoc[], newClasses: ClassDef[]): Promise<void>;
@@ -169,6 +190,30 @@ function trimBitmaps(keep: Set<string>) {
   }
 }
 
+/** The project index entry for a doc (null: untouched, so not listed). */
+function summarize(doc: ImageDoc): ImageSummary | null {
+  if (doc.status === 'todo' && doc.annotations.length === 0 && !doc.auto) return null;
+  return {
+    status: doc.status,
+    annotations: doc.annotations.length,
+    ...(doc.status === 'needs-review' && doc.auto?.reason ? { reason: doc.auto.reason } : {}),
+    ...(doc.auto ? { auto: true } : {}),
+    updatedAt: doc.updatedAt,
+  };
+}
+
+/**
+ * Automatic outlining may only fill images nobody has worked on (and hasn't outlined before).
+ * Takes an image doc or its project index entry.
+ */
+export function autoEligible(entry: { status: ImageStatus; annotations: number | unknown[]; auto?: unknown } | null | undefined) {
+  if (!entry) return true;
+  const count = typeof entry.annotations === 'number' ? entry.annotations : entry.annotations.length;
+  return (entry.status === 'todo' || entry.status === 'in-progress') && count === 0 && !entry.auto;
+}
+
+export const DEFAULT_AUTO_SETTINGS: AutoMaskSettings = { prompt: '', useText: false, classId: null };
+
 /** Drop references to classes that no longer exist (e.g. deleted while this image wasn't loaded). */
 function normalizeDoc(doc: ImageDoc, classes: ClassDef[]): ImageDoc {
   const ids = new Set(classes.map((c) => c.id));
@@ -195,6 +240,9 @@ export const useStore = create<State>()((set, get) => {
     if (!doc) return;
     let status = options.status ?? doc.status;
     if (!options.status) {
+      // A person changing an automatic outline makes it their work in progress. A flagged image
+      // stays flagged until they accept (Enter) or reject (Skip) it.
+      if (status === 'auto-masked') status = annotations.length > 0 ? 'in-progress' : 'todo';
       if (status === 'todo' && annotations.length > 0) status = 'in-progress';
       if (status === 'in-progress' && annotations.length === 0) status = 'todo';
     }
@@ -203,8 +251,9 @@ export const useStore = create<State>()((set, get) => {
     dirtyDocs.add(next.image.name);
 
     const images = { ...project.images };
-    if (status === 'todo' && annotations.length === 0) delete images[next.image.name];
-    else images[next.image.name] = { status, annotations: annotations.length, updatedAt: next.updatedAt };
+    const summary = summarize(next);
+    if (summary) images[next.image.name] = summary;
+    else delete images[next.image.name];
 
     const record = options.record ?? true;
     set({
@@ -402,6 +451,20 @@ export const useStore = create<State>()((set, get) => {
       return cls;
     },
 
+    addClasses(names) {
+      const { project } = get();
+      const classes = [...project.classes];
+      const added = names.map((name) => {
+        const cls: ClassDef = { id: newId(), name: name.trim(), color: nextClassColor(classes) };
+        classes.push(cls);
+        return cls;
+      });
+      if (!added.length) return added;
+      markProjectDirty({ ...project, classes });
+      if (!get().activeClassId) set({ activeClassId: added[0].id });
+      return added;
+    },
+
     updateClass(id, patch) {
       const { project } = get();
       markProjectDirty({ ...project, classes: project.classes.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
@@ -414,8 +477,105 @@ export const useStore = create<State>()((set, get) => {
       if (activeClassId === id) set({ activeClassId: classes[0]?.id ?? null });
       for (const [name, cached] of docCache) docCache.set(name, normalizeDoc(cached, classes));
       if (doc && doc.annotations.some((a) => a.classId === id)) {
-        commitAnnotations(doc.annotations.map((a) => (a.classId === id ? { ...a, classId: null } : a)), { record: false });
+        commitAnnotations(doc.annotations.map((a) => (a.classId === id ? { ...a, classId: null } : a)), { record: false, status: doc.status });
       }
+    },
+
+    async setImageStatus(name, status) {
+      if (name === get().currentName) return get().setStatus(status);
+      const existing = await get().readDoc(name);
+      if (!existing) return;
+      const next: ImageDoc = { ...existing, status, updatedAt: now() };
+      docCache.set(name, next);
+      dirtyDocs.add(name);
+      const images = { ...get().project.images };
+      const summary = summarize(next);
+      if (summary) images[name] = summary;
+      else delete images[name];
+      markProjectDirty({ ...get().project, images });
+    },
+
+    async saveAutoResult(name, result) {
+      const { folder, currentName, doc: open } = get();
+      if (!folder) return false;
+      const existing = name === currentName && open ? open : await get().readDoc(name);
+      if (!autoEligible(existing) || get().folder !== folder) return false;
+      // The image may have been opened and edited while it was being outlined.
+      const latest = get().currentName === name ? get().doc : docCache.get(name);
+      if (latest && !autoEligible(latest)) return false;
+      const time = now();
+      const base = existing ?? newImageDoc(name, result.width, result.height);
+      const next: ImageDoc = {
+        ...base,
+        image: { name, width: result.width, height: result.height },
+        status: result.status,
+        annotations: result.annotations,
+        auto: result.auto,
+        updatedAt: time,
+      };
+      docCache.set(name, next);
+      dirtyDocs.add(name);
+      const images = { ...get().project.images };
+      const summary = summarize(next);
+      if (summary) images[name] = summary;
+      markProjectDirty({ ...get().project, images });
+      if (get().currentName === name) set({ doc: next, past: [], future: [], selectedId: null });
+      return true;
+    },
+
+    async readDoc(name) {
+      const cached = docCache.get(name);
+      if (cached) return cached;
+      const { folder } = get();
+      const stored = folder ? await folder.readImageDoc(name) : null;
+      return stored ? normalizeDoc(stored, get().project.classes) : null;
+    },
+
+    async labelImages(names, classId, onProgress) {
+      const { folder } = get();
+      const time = now();
+      const relabel = (annotations: Annotation[]) => annotations.map((a) => (a.classId === classId ? a : { ...a, classId, updatedAt: time }));
+      const changedIn = (annotations: Annotation[]) => annotations.filter((a) => a.classId !== classId).length;
+      const summaries: Record<string, ImageSummary> = {};
+      let outlines = 0;
+      let empty = 0;
+      for (const [i, name] of names.entries()) {
+        if (get().folder !== folder) break;
+        if (i % 50 === 0) onProgress?.(i);
+        const open = get().currentName === name ? get().doc : null;
+        if (open) {
+          const changed = changedIn(open.annotations);
+          if (!open.annotations.length) empty++;
+          // Through the usual path, so it can be undone; the status stays as it is.
+          else if (changed) commitAnnotations(relabel(open.annotations), { status: open.status });
+          outlines += changed;
+          continue;
+        }
+        // The index knows which images have no outlines, so those needn't be read.
+        const doc = (get().project.images[name]?.annotations ?? 0) > 0 ? await get().readDoc(name) : null;
+        if (!doc || !doc.annotations.length) {
+          empty++;
+          continue;
+        }
+        const changed = changedIn(doc.annotations);
+        if (!changed) continue;
+        const next: ImageDoc = { ...doc, annotations: relabel(doc.annotations), updatedAt: time };
+        docCache.set(name, next);
+        dirtyDocs.add(name);
+        const summary = summarize(next);
+        if (summary) summaries[name] = summary;
+        outlines += changed;
+      }
+      onProgress?.(names.length);
+      if (Object.keys(summaries).length && get().folder === folder) {
+        markProjectDirty({ ...get().project, images: { ...get().project.images, ...summaries } });
+      }
+      return { outlines, empty };
+    },
+
+    updateAutoMaskSettings(patch) {
+      const { project } = get();
+      markProjectDirty({ ...project, autoMask: { ...DEFAULT_AUTO_SETTINGS, ...project.autoMask, ...patch } });
     },
 
     async applyImport(docs, newClasses) {
@@ -424,7 +584,8 @@ export const useStore = create<State>()((set, get) => {
       for (const doc of docs) {
         docCache.set(doc.image.name, doc);
         dirtyDocs.add(doc.image.name);
-        images[doc.image.name] = { status: doc.status, annotations: doc.annotations.length, updatedAt: doc.updatedAt };
+        const summary = summarize(doc);
+        if (summary) images[doc.image.name] = summary;
       }
       markProjectDirty({ ...project, classes: [...project.classes, ...newClasses], images });
       if (!get().activeClassId) set({ activeClassId: get().project.classes[0]?.id ?? null });

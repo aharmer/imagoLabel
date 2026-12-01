@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Device, FromSegmentWorker, PromptPoint, Region, SegmentResult, ToSegmentWorker } from './protocol';
+import type { AutoMaskOptions, AutoMaskReply, Device, FromSegmentWorker, PromptPoint, Region, SegmentResult, ToSegmentWorker } from './protocol';
 
 export type ModelStatus =
   | { kind: 'idle' }
@@ -15,7 +15,9 @@ const MAX_ENCODED = 6;
 /** Longest side of the picture handed to the encoder; SAM works at 1024 px. */
 export const ENCODE_SIZE = 1024;
 
-type Priority = 'user' | 'background';
+/** 'user' (clicks) jumps ahead of 'background' (pre-encoding), which jumps ahead of 'batch' (automatic outlining). */
+type Priority = 'user' | 'background' | 'batch';
+const RANK: Record<Priority, number> = { user: 0, background: 1, batch: 2 };
 /** A worker message before the queue assigns its id. */
 type Message = ToSegmentWorker extends infer T ? (T extends unknown ? Omit<T, 'id'> : never) : never;
 
@@ -105,6 +107,15 @@ class Segmenter {
     }
   }
 
+  /** Outline the main object of a whole image automatically; runs behind everything else. */
+  async autoMask(picture: () => Promise<ImageBitmap>, imageWidth: number, imageHeight: number, options: AutoMaskOptions): Promise<AutoMaskReply> {
+    await this.load();
+    const bitmap = await picture();
+    const msg = await this.send('batch', { type: 'automask', bitmap, imageWidth, imageHeight, options }, [bitmap]);
+    if (msg.type === 'automasked') return msg.result;
+    throw new Error('Unexpected response from segmentation worker');
+  }
+
   /** Drop queued background work, e.g. pre-encoding for an image the user has moved away from. */
   cancelBackground() {
     const dropped = this.queue.filter((t) => t.priority === 'background');
@@ -131,12 +142,8 @@ class Segmenter {
   private send(priority: Priority, message: Message, transfer: Transferable[] = []) {
     return new Promise<FromSegmentWorker>((resolve, reject) => {
       const task: Task = { priority, message, transfer, resolve, reject };
-      if (priority === 'user') {
-        const firstBackground = this.queue.findIndex((t) => t.priority === 'background');
-        this.queue.splice(firstBackground < 0 ? this.queue.length : firstBackground, 0, task);
-      } else {
-        this.queue.push(task);
-      }
+      const before = this.queue.findIndex((t) => RANK[t.priority] > RANK[priority]);
+      this.queue.splice(before < 0 ? this.queue.length : before, 0, task);
       this.pump();
     });
   }

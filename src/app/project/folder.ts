@@ -1,4 +1,4 @@
-import { SCHEMA_VERSION, type ImageDoc, type ProjectFile } from './types';
+import { SCHEMA_VERSION, docSchema, projectSchema, type ImageDoc, type ProjectFile } from './types';
 
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|bmp|gif)$/i;
 const APP_NAME = 'imagoLabel' as const;
@@ -166,7 +166,7 @@ export class FolderStore {
   }
 
   async writeProject(project: ProjectFile) {
-    await writeJson((await this.metaDir(true))!, 'project.json', project);
+    await writeJson((await this.metaDir(true))!, 'project.json', { ...project, schema: projectSchema(project) });
   }
 
   async readImageDoc(imageName: string) {
@@ -176,7 +176,7 @@ export class FolderStore {
   }
 
   async writeImageDoc(doc: ImageDoc) {
-    await writeJson((await this.annotationsDir(true))!, `${doc.image.name}.json`, doc);
+    await writeJson((await this.annotationsDir(true))!, `${doc.image.name}.json`, { ...doc, schema: docSchema(doc) });
   }
 
   async readLock() {

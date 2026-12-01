@@ -226,7 +226,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <label className="field-row">
               Images to include
               <select value={options.include} onChange={(e) => set({ include: e.target.value as ExportOptions['include'] })}>
-                <option value="annotated">Every annotated image</option>
+                <option value="annotated">Every annotated image (automatic outlines too)</option>
                 <option value="done">Only images marked done</option>
               </select>
             </label>

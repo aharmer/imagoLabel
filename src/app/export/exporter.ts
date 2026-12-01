@@ -36,7 +36,7 @@ export interface ExportPlan {
   classIndex: Map<string, number>;
   annotations: number;
   unlabelled: number;
-  /** Images left out: skipped, or (for 'done') not finished. */
+  /** Images left out: skipped, waiting for review, or (for 'done') not finished. */
   excluded: number;
 }
 
@@ -97,7 +97,8 @@ export async function planExport(folder: FolderStore, project: ProjectFile, imag
   for (const image of images) {
     const summary = project.images[image.name];
     const status = summary?.status ?? 'todo';
-    const wanted = options.include === 'done' ? status === 'done' : status !== 'skipped' && (summary?.annotations ?? 0) > 0;
+    // Automatic outlines count as annotated-but-not-done; flagged ones wait for a person.
+    const wanted = options.include === 'done' ? status === 'done' : status !== 'skipped' && status !== 'needs-review' && (summary?.annotations ?? 0) > 0;
     if (!wanted) {
       excluded++;
       continue;
