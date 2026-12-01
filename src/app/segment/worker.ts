@@ -4,7 +4,9 @@ import { AutoModel, AutoProcessor, AutoTokenizer, Owlv2ForObjectDetection, RawIm
 import { AUTO_MASK_DEFAULTS, autoSegment, reviewReason } from '../../shared/automask';
 import { OWL_DTYPES, OWL_REPO, SAM_DTYPES, SAM_REPO, maskToPolygon, owlDetect, owlTextInputs, samRunner } from '../../shared/automaskModels';
 import { addMask, candidateMasks, fillHoles, keepBestRegion, simplifyRing, subtractMask, traceOuterContour, upsampleMask } from '../../shared/mask';
+import { InferenceSession } from 'onnxruntime-web/webgpu';
 import { configureOnnxRuntime } from '../../shared/ort';
+import { removeDoubles } from './noDoubles';
 import type { AutoMaskOptions, AutoMaskReply, Device, FromSegmentWorker, PromptPoint, Region, SegmentResult, ToSegmentWorker } from './protocol';
 
 interface WorkerScope {
@@ -15,6 +17,18 @@ const scope = self as unknown as WorkerScope;
 const post = (message: FromSegmentWorker) => scope.postMessage(message);
 
 configureOnnxRuntime();
+
+/**
+ * OWLv2 uses double precision for one step, which the browser's ONNX Runtime cannot run, so its
+ * model bytes are rewritten to float just before its session is created (see noDoubles.ts). This is
+ * the same InferenceSession that Transformers.js imports.
+ */
+let rewriteDoubles = false;
+const createSession = InferenceSession.create.bind(InferenceSession) as (...args: unknown[]) => Promise<InferenceSession>;
+(InferenceSession as unknown as { create: (...args: unknown[]) => Promise<InferenceSession> }).create = (model: unknown, ...rest: unknown[]) => {
+  if (rewriteDoubles && model instanceof Uint8Array) removeDoubles(model);
+  return createSession(model, ...rest);
+};
 
 const MODEL = { repo: SAM_REPO, gpu: SAM_DTYPES.gpu, cpu: SAM_DTYPES.cpu } as const;
 /** Encoded images kept in memory (~16 MB each), so returning to a recent image is instant. */
@@ -241,10 +255,13 @@ async function owlFor(prompts: string[]) {
     await owl?.model.dispose?.();
     const progress_callback = progressReporter();
     const tokenizer = owl?.tokenizer ?? (await AutoTokenizer.from_pretrained(OWL_REPO, { progress_callback }));
+    rewriteDoubles = true;
     const owlModel = await Owlv2ForObjectDetection.from_pretrained(OWL_REPO, {
       device,
       dtype: device === 'webgpu' ? OWL_DTYPES.gpu : OWL_DTYPES.cpu,
       progress_callback,
+    }).finally(() => {
+      rewriteDoubles = false;
     });
     owl = { model: owlModel, tokenizer, device };
     owlText.clear();
