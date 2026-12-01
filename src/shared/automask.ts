@@ -9,9 +9,7 @@
 //      thresholded, largest region (penalised for touching the frame)            -> box C
 //   2. optional OWLv2 text-prompted detection                                    -> box O (+ others)
 //   3. C and O agree (box IoU >= agreeIou): SAM on their union -> "agree"; otherwise SAM on each
-//      and keep the higher SAM score. Without OWLv2: SAM on C -> "classical", which counts as
-//      agreeing when it matches the background outline of step 7 (mask IoU >= lightAgreeIou;
-//      chosen on waspID, see the README's validation section)
+//      and keep the higher SAM score. Without OWLv2: SAM on C -> "classical"
 //   4. a mask covering >= 2 corners selected the background: take its complement
 //   5. largest region, holes filled
 //   6. the object touches the frame and another object is visible: take the most complete one
@@ -19,7 +17,9 @@
 //   7. background prompt: SAM with points in the 4 corners (+) and the centre (-) returns the
 //      background; its complement is an independent outline. The hybrid outline is a small piece
 //      of it -> replace it; the two agree (IoU >= bgConfirmIou) -> "confirmed"
-//   8. flags and the needs-review rule
+//   8. flags and the needs-review rule. An outline also counts as agreed when it matches the
+//      background outline of step 7 (mask IoU >= bgAgreeIou): not in masklib.py, but the only
+//      second opinion there is without OWLv2. Chosen on waspID (README, validation section).
 //
 // All masks here are Uint8Array (0/1) on the picture's own pixel grid, row-major.
 
@@ -43,10 +43,10 @@ export interface AutoMaskConfig {
   /** Hybrid outline and background complement agree at this mask IoU -> confirmed. */
   bgConfirmIou: number;
   /**
-   * Without OWLv2 there is no second box to agree with, so the second opinion is the background
-   * outline: the outline is trusted (when nothing is flagged) at this mask IoU with it.
+   * The outline is trusted (when nothing is flagged) at this mask IoU with the background outline,
+   * as well as when the classical and OWLv2 boxes agree. Without OWLv2 it is the only second opinion.
    */
-  lightAgreeIou: number;
+  bgAgreeIou: number;
   /** Flags that always send an image to review, even when confirmed. */
   hardFlags: string[];
   /** Fill holes in outlines (off for objects with real holes). */
@@ -67,7 +67,7 @@ export const AUTO_MASK_DEFAULTS: AutoMaskConfig = {
   bgMinScore: 0.9,
   bgPartRatio: 0.3,
   bgConfirmIou: 0.95,
-  lightAgreeIou: 0.88,
+  bgAgreeIou: 0.88,
   hardFlags: ['multi_object', 'size', 'no_box'],
   fillHoles: true,
   otherMinScore: 0.5,
@@ -778,7 +778,10 @@ export async function autoSegment(pic: Picture, sam: SamRunner, owl: Detections 
     if (areaFrac < cfg.sizeRange[0] || areaFrac > cfg.sizeRange[1]) flags.push('size');
   }
   const hard = flags.some((f) => cfg.hardFlags.includes(f.split(':')[0]));
-  const agreed = owl ? status === 'agree' : status === 'classical' && bgAgree >= cfg.lightAgreeIou;
+  // The boxes agreed (with OWLv2), or the outline matches the independent background outline. The
+  // second path is not in masklib.py; on waspID it added no bad outlines and halved the review
+  // share without OWLv2 (see the README's validation section).
+  const agreed = (owl !== null && status === 'agree') || (box !== null && bgAgree >= cfg.bgAgreeIou);
   const needsReview = replaced || hard || (!confirmed && (!agreed || flags.length > 0));
   return {
     mask: box ? m : null,
@@ -820,8 +823,9 @@ const FLAG_REASONS: Record<string, string> = {
 export function reviewReason(result: Pick<AutoMaskResult, 'flags' | 'status' | 'needsReview' | 'confirmed' | 'agreed'>): string {
   if (!result.needsReview) return '';
   const reasons = [...new Set(result.flags.map((f) => FLAG_REASONS[f.split(':')[0]]).filter(Boolean))];
-  if (result.status === 'review_classical' || result.status === 'review_owl') reasons.push('The two ways of finding the object disagreed');
-  if (result.status === 'classical' && !result.confirmed && !result.agreed) reasons.push('The two ways of outlining the object disagreed');
+  const disagreed = !result.confirmed && !result.agreed;
+  if (disagreed && (result.status === 'review_classical' || result.status === 'review_owl')) reasons.push('The two ways of finding the object disagreed');
+  if (disagreed && result.status === 'classical') reasons.push('The two ways of outlining the object disagreed');
   if (result.status === 'failed' && !reasons.length) reasons.push(FLAG_REASONS.no_box);
   return reasons.length ? `${reasons.slice(0, 2).join('. ')}.` : 'Check this outline.';
 }
