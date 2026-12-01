@@ -40,8 +40,11 @@ Annotations save automatically into a hidden `.imagoLabel` folder inside the ima
 | Scroll · Space+drag | Zoom · pan (with Select, drag empty space to pan) |
 | F | Fit image to window |
 | Alt+click a polygon point | Remove that point |
+| Ctrl+click · Shift+click in the image list | Select several images, to give all their outlines a class |
 
 **Segmenting:** click an object and imagoLabel outlines it; drag a box instead for thin or awkward objects. To fix an outline, **click a part it missed** (a leg, an antenna) to add it, or **right-click** an area to remove it; **Backspace** undoes your last click. Clicking well away from the outline keeps it and starts the next object, so most objects are a single click. **Enter** keeps the outline without starting another, and **Esc** discards it. Zoom in on small objects before clicking: imagoLabel then segments just the visible area, which gives much sharper outlines.
+
+**Labelling many images at once:** select images in the list with **Ctrl+click** (one at a time) or **Shift+click** (a range), or click **Select all** to take every image listed (pick a status in the filter above it first, e.g. Auto-masked). Choose a class in the bar that appears and click **Label outlines**: every outline in those images gets that class, and their status doesn't change.
 
 Segmentation uses [SAM 2.1 small](https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX), running on your graphics card when it can and on the CPU otherwise. Upcoming images are prepared in the background so clicks are near-instant.
 
@@ -61,6 +64,8 @@ For folders with **one main object per image on a fairly plain background** (spe
 4. Click **Review N flagged**: the list shows only those images, with the reason under each name. **Enter** accepts the outline (Done), the usual tools fix it first if needed, and **X** (or Skip) rejects the image.
 5. Click **Check N auto-masked…** and glance over the thumbnails. The automatic method can't tell that a specimen is **damaged or cut off by the frame**, so click any such image to reject it (it becomes Skipped); **Mark the rest done** accepts the rest of the page.
 
+If the outlines came out without the class you wanted, filter the list to **Auto-masked** (or Needs review), click **Select all**, choose the class and click **Label outlines**.
+
 **How it decides.** Two independent outlines are made with SAM 2.1: one from a box around whatever differs from a smooth background fitted to the picture's border, and one by asking SAM for the background (points in the four corners) and taking everything else. When they agree closely and nothing looks odd, the outline is trusted. Images are flagged when the object touches the frame, seems to be more than one object, comes out in pieces, is unusually large or small, or the model is unsure. An optional setting, **Also look for the object by its description** ("What's in the images?", e.g. "a photo of an insect wing"), adds text-prompted detection with [OWLv2](https://huggingface.co/Xenova/owlv2-base-patch16-ensemble); it sends fewer images to review (on waspID 11% instead of 21%) and leaves far fewer outlines to redraw, mainly on slide-mounted and pre-cropped pictures, but it is a large extra download (about 600 MB with a graphics card, 155 MB without) and about twice as slow. The method is a port of the pipeline validated on waspID; the numbers are under **Validating automatic outlines** in the Development section.
 
 **Calibrate before trusting it on a new kind of image.** **Calibrate…** runs the method on images you have already outlined and marked done, without changing them, and reports how often it agrees with you: how many auto-accepted outlines were wrong (box or area overlap below 80%), and how many images went to review. Outline a few dozen images by hand covering each camera or setup first if you have none.
@@ -69,7 +74,7 @@ For folders with **one main object per image on a fairly plain background** (spe
 
 **Export.** "Every annotated image" includes auto-masked images; "Only images marked done" includes only those a person accepted. Images that need review are always left out.
 
-**Speed.** About 0.6 s per image with a graphics card (measured on an RTX A4000; about twice that with text detection) and a few seconds per image on the CPU, so a folder of 3,000 images takes about half an hour with a graphics card. A click on the current image only waits for the image being outlined at that moment.
+**Speed.** About 0.6 s per image with a graphics card (measured on an RTX A4000; about twice that with text detection) and about 8 s per image without one (measured in Chrome on the CPU), so a folder of 3,000 images takes about half an hour with a graphics card and several hours without. A click on the current image only waits for the image being outlined at that moment.
 
 ## Exporting for training
 

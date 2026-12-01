@@ -45,6 +45,7 @@ const GROUPS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Scroll', 'Zoom in and out'],
       ['Space+drag, middle-drag', 'Pan'],
       ['F', 'Fit the image to the window'],
+      ['Ctrl+click / Shift+click an image', 'Select several images in the list, to give all their outlines a class at once'],
       ['?', 'Show this list'],
     ],
   },

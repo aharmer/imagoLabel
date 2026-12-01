@@ -147,7 +147,7 @@ h1.brand { font-size: 3rem; }
 
 /* Image list */
 .image-list { border-right: 1px solid var(--border); }
-.panel-head { padding: 0.75rem; border-bottom: 1px solid var(--border); display: grid; gap: 0.5rem; }
+.panel-head { padding: 0.75rem; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
 .progress { display: flex; height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .progress-done { background: var(--done); }
 .progress-skipped { background: var(--skipped); }
@@ -168,6 +168,14 @@ h1.brand { font-size: 3rem; }
 }
 .image-row:hover { background: var(--hover); }
 .image-row.current { background: var(--accent-soft); font-weight: 600; }
+.image-row.selected { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.filter-row { display: flex; gap: 0.35rem; }
+.filter-row select { flex: 1; min-width: 0; }
+.selection-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; padding: 0.5rem; border-radius: 6px; background: var(--accent-soft); }
+.selection-top, .selection-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.selection-top strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-label select { flex: 1 1 6rem; min-width: 0; }
+.selection-label button { flex: 1 1 auto; }
 .image-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--todo); }
 .status-dot.in-progress { background: var(--in-progress); }

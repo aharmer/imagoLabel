@@ -109,6 +109,11 @@ interface State {
   saveAutoResult(name: string, result: { width: number; height: number; status: ImageStatus; annotations: Annotation[]; auto: AutoInfo }): Promise<boolean>;
   /** An image's annotations as last saved or edited (null if it has none). */
   readDoc(name: string): Promise<ImageDoc | null>;
+  /**
+   * Give every outline in these images a class (null removes it), leaving their status alone.
+   * Reports how many outlines changed and how many of the images had no outlines to label.
+   */
+  labelImages(names: string[], classId: string | null, onProgress?: (done: number) => void): Promise<{ outlines: number; empty: number }>;
   updateAutoMaskSettings(patch: Partial<AutoMaskSettings>): void;
 
   /** Write imported annotations into the project, adding any classes they need. */
@@ -508,6 +513,48 @@ export const useStore = create<State>()((set, get) => {
       const { folder } = get();
       const stored = folder ? await folder.readImageDoc(name) : null;
       return stored ? normalizeDoc(stored, get().project.classes) : null;
+    },
+
+    async labelImages(names, classId, onProgress) {
+      const { folder } = get();
+      const time = now();
+      const relabel = (annotations: Annotation[]) => annotations.map((a) => (a.classId === classId ? a : { ...a, classId, updatedAt: time }));
+      const changedIn = (annotations: Annotation[]) => annotations.filter((a) => a.classId !== classId).length;
+      const summaries: Record<string, ImageSummary> = {};
+      let outlines = 0;
+      let empty = 0;
+      for (const [i, name] of names.entries()) {
+        if (get().folder !== folder) break;
+        if (i % 50 === 0) onProgress?.(i);
+        const open = get().currentName === name ? get().doc : null;
+        if (open) {
+          const changed = changedIn(open.annotations);
+          if (!open.annotations.length) empty++;
+          // Through the usual path, so it can be undone; the status stays as it is.
+          else if (changed) commitAnnotations(relabel(open.annotations), { status: open.status });
+          outlines += changed;
+          continue;
+        }
+        // The index knows which images have no outlines, so those needn't be read.
+        const doc = (get().project.images[name]?.annotations ?? 0) > 0 ? await get().readDoc(name) : null;
+        if (!doc || !doc.annotations.length) {
+          empty++;
+          continue;
+        }
+        const changed = changedIn(doc.annotations);
+        if (!changed) continue;
+        const next: ImageDoc = { ...doc, annotations: relabel(doc.annotations), updatedAt: time };
+        docCache.set(name, next);
+        dirtyDocs.add(name);
+        const summary = summarize(next);
+        if (summary) summaries[name] = summary;
+        outlines += changed;
+      }
+      onProgress?.(names.length);
+      if (Object.keys(summaries).length && get().folder === folder) {
+        markProjectDirty({ ...get().project, images: { ...get().project.images, ...summaries } });
+      }
+      return { outlines, empty };
     },
 
     updateAutoMaskSettings(patch) {
