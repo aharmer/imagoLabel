@@ -15,6 +15,8 @@ function useShortcuts(showHelp: () => void) {
       const s = useStore.getState();
       if (!s.folder) return;
       if (isTyping(event)) return;
+      // A dialog is open: keys belong to it, not to the image behind it.
+      if (document.querySelector('[aria-modal="true"]')) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
@@ -35,6 +37,10 @@ function useShortcuts(showHelp: () => void) {
       else if (key === 'arrowleft') void s.goRelative(-1);
       else if (key === 'enter' && s.doc) {
         s.setStatus('done');
+        void s.goRelative(1);
+      } else if (key === 'x' && s.doc && s.doc.status !== 'done' && s.doc.status !== 'skipped') {
+        // Reject: leave the image out (e.g. a damaged or cut-off specimen) and move on.
+        s.setStatus('skipped');
         void s.goRelative(1);
       } else if (event.key === '?') showHelp();
       else if (key === 'escape') s.select(null);

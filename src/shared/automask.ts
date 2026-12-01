@@ -9,7 +9,9 @@
 //      thresholded, largest region (penalised for touching the frame)            -> box C
 //   2. optional OWLv2 text-prompted detection                                    -> box O (+ others)
 //   3. C and O agree (box IoU >= agreeIou): SAM on their union -> "agree"; otherwise SAM on each
-//      and keep the higher SAM score. Without OWLv2: SAM on C -> "classical"
+//      and keep the higher SAM score. Without OWLv2: SAM on C -> "classical", which counts as
+//      agreeing when it matches the background outline of step 7 (mask IoU >= lightAgreeIou;
+//      chosen on waspID, see the README's validation section)
 //   4. a mask covering >= 2 corners selected the background: take its complement
 //   5. largest region, holes filled
 //   6. the object touches the frame and another object is visible: take the most complete one
@@ -40,6 +42,11 @@ export interface AutoMaskConfig {
   bgPartRatio: number;
   /** Hybrid outline and background complement agree at this mask IoU -> confirmed. */
   bgConfirmIou: number;
+  /**
+   * Without OWLv2 there is no second box to agree with, so the second opinion is the background
+   * outline: the outline is trusted (when nothing is flagged) at this mask IoU with it.
+   */
+  lightAgreeIou: number;
   /** Flags that always send an image to review, even when confirmed. */
   hardFlags: string[];
   /** Fill holes in outlines (off for objects with real holes). */
@@ -60,6 +67,7 @@ export const AUTO_MASK_DEFAULTS: AutoMaskConfig = {
   bgMinScore: 0.9,
   bgPartRatio: 0.3,
   bgConfirmIou: 0.95,
+  lightAgreeIou: 0.88,
   hardFlags: ['multi_object', 'size', 'no_box'],
   fillHoles: true,
   otherMinScore: 0.5,
@@ -104,6 +112,8 @@ export interface AutoMaskResult {
   /** e.g. ["edge:LT", "low_score"]. */
   flags: string[];
   confirmed: boolean;
+  /** The two ways of finding (with OWLv2) or outlining (without) the object agreed. */
+  agreed: boolean;
   /** SAM's score for the outline that was kept. */
   score: number;
   /** Mask IoU of the outline with the background-prompt complement. */
@@ -735,7 +745,8 @@ export async function autoSegment(pic: Picture, sam: SamRunner, owl: Detections 
     if (areaFrac < cfg.sizeRange[0] || areaFrac > cfg.sizeRange[1]) flags.push('size');
   }
   const hard = flags.some((f) => cfg.hardFlags.includes(f.split(':')[0]));
-  const needsReview = replaced || hard || (!confirmed && (status !== 'agree' || flags.length > 0));
+  const agreed = owl ? status === 'agree' : status === 'classical' && bgAgree >= cfg.lightAgreeIou;
+  const needsReview = replaced || hard || (!confirmed && (!agreed || flags.length > 0));
   return {
     mask: box ? m : null,
     box,
@@ -743,6 +754,7 @@ export async function autoSegment(pic: Picture, sam: SamRunner, owl: Detections 
     needsReview,
     flags,
     confirmed,
+    agreed,
     score,
     bgAgree,
     bgScore: bg.score,
@@ -772,11 +784,11 @@ const FLAG_REASONS: Record<string, string> = {
 };
 
 /** Why an image needs review, in words a non-specialist can act on. */
-export function reviewReason(result: Pick<AutoMaskResult, 'flags' | 'status' | 'needsReview' | 'confirmed'>): string {
+export function reviewReason(result: Pick<AutoMaskResult, 'flags' | 'status' | 'needsReview' | 'confirmed' | 'agreed'>): string {
   if (!result.needsReview) return '';
   const reasons = [...new Set(result.flags.map((f) => FLAG_REASONS[f.split(':')[0]]).filter(Boolean))];
   if (result.status === 'review_classical' || result.status === 'review_owl') reasons.push('The two ways of finding the object disagreed');
-  if (result.status === 'classical' && !result.confirmed) reasons.push('The two ways of outlining the object disagreed');
+  if (result.status === 'classical' && !result.confirmed && !result.agreed) reasons.push('The two ways of outlining the object disagreed');
   if (result.status === 'failed' && !reasons.length) reasons.push(FLAG_REASONS.no_box);
-  return reasons.length ? `${reasons.slice(0, 2).join('; ')}.` : 'Check this outline.';
+  return reasons.length ? `${reasons.slice(0, 2).join('. ')}.` : 'Check this outline.';
 }

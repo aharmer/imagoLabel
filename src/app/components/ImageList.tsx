@@ -3,8 +3,10 @@ import { useStore, type Filter } from '../store';
 import { STATUS_LABEL, type ImageStatus } from '../project/types';
 
 const ROW_HEIGHT = 30;
+/** Rows also show why an image needs review when that's what is listed. */
+const REVIEW_ROW_HEIGHT = 46;
 const OVERSCAN = 10;
-const STATUSES: ImageStatus[] = ['todo', 'in-progress', 'done', 'skipped'];
+const STATUSES: ImageStatus[] = ['todo', 'in-progress', 'needs-review', 'auto-masked', 'done', 'skipped'];
 
 export function ImageList() {
   const images = useStore((s) => s.images);
@@ -19,7 +21,7 @@ export function ImageList() {
   const [height, setHeight] = useState(600);
 
   const counts = useMemo(() => {
-    const c: Record<ImageStatus, number> = { todo: 0, 'in-progress': 0, done: 0, skipped: 0 };
+    const c: Record<ImageStatus, number> = { todo: 0, 'in-progress': 0, done: 0, skipped: 0, 'auto-masked': 0, 'needs-review': 0 };
     for (const image of images) c[summaries[image.name]?.status ?? 'todo']++;
     return c;
   }, [images, summaries]);
@@ -37,18 +39,20 @@ export function ImageList() {
     return () => observer.disconnect();
   }, []);
 
+  const rowHeight = filter === 'needs-review' ? REVIEW_ROW_HEIGHT : ROW_HEIGHT;
+
   // Keep the current image in view when navigating with the keyboard.
   useEffect(() => {
     const el = scrollRef.current;
     const index = visible.findIndex((i) => i.name === currentName);
     if (!el || index < 0) return;
-    const top = index * ROW_HEIGHT;
+    const top = index * rowHeight;
     if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW_HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_HEIGHT - el.clientHeight;
-  }, [currentName, visible]);
+    else if (top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + rowHeight - el.clientHeight;
+  }, [currentName, visible, rowHeight]);
 
-  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-  const last = Math.min(visible.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN);
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
+  const last = Math.min(visible.length, Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN);
   const done = counts.done + counts.skipped;
 
   return (
@@ -60,8 +64,15 @@ export function ImageList() {
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={images.length} aria-valuenow={done}>
           <div className="progress-done" style={{ width: `${(counts.done / images.length) * 100}%` }} />
           <div className="progress-skipped" style={{ width: `${(counts.skipped / images.length) * 100}%` }} />
+          <div className="progress-auto" style={{ width: `${(counts['auto-masked'] / images.length) * 100}%` }} />
           <div className="progress-started" style={{ width: `${(counts['in-progress'] / images.length) * 100}%` }} />
+          <div className="progress-review" style={{ width: `${(counts['needs-review'] / images.length) * 100}%` }} />
         </div>
+        {counts['auto-masked'] + counts['needs-review'] > 0 && (
+          <div className="progress-label muted small">
+            {counts['auto-masked']} auto-masked · {counts['needs-review']} need review
+          </div>
+        )}
         <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Show images">
           <option value="all">All images ({images.length})</option>
           {STATUSES.map((s) => (
@@ -72,20 +83,25 @@ export function ImageList() {
         </select>
       </div>
       <div ref={scrollRef} className="image-scroll" onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
-        <div style={{ height: visible.length * ROW_HEIGHT, position: 'relative' }}>
+        <div style={{ height: visible.length * rowHeight, position: 'relative' }}>
           {visible.slice(first, last).map((image, i) => {
             const summary = summaries[image.name];
             const status = summary?.status ?? 'todo';
+            const label = STATUS_LABEL[status] ?? status;
+            const showReason = filter === 'needs-review' && summary?.reason;
             return (
               <button
                 key={image.name}
-                className={`image-row${image.name === currentName ? ' current' : ''}`}
-                style={{ top: (first + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
+                className={`image-row${image.name === currentName ? ' current' : ''}${showReason ? ' with-reason' : ''}`}
+                style={{ top: (first + i) * rowHeight, height: rowHeight }}
                 onClick={() => goTo(image.name)}
-                title={`${image.name} · ${STATUS_LABEL[status]}`}
+                title={`${image.name} · ${label}${summary?.reason ? ` · ${summary.reason}` : ''}`}
               >
-                <span className={`status-dot ${status}`} aria-label={STATUS_LABEL[status]} />
-                <span className="image-name">{image.name}</span>
+                <span className={`status-dot ${status}`} aria-label={label} />
+                <span className="image-text">
+                  <span className="image-name">{image.name}</span>
+                  {showReason && <span className="image-reason">{summary.reason}</span>}
+                </span>
                 {summary && summary.annotations > 0 && <span className="count">{summary.annotations}</span>}
               </button>
             );

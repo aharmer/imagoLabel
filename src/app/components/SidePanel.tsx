@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { AutoMaskPanel } from './AutoMaskPanel';
 import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import type { ClassDef } from '../project/types';
@@ -163,6 +164,7 @@ export function SidePanel() {
           })}
         </ul>
       </section>
+      <AutoMaskPanel />
       <section className="dataset">
         <h2>Dataset</h2>
         <div className="toolbar">

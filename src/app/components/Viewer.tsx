@@ -609,6 +609,12 @@ export function Viewer() {
       onContextMenu={(e) => e.preventDefault()}
     >
       {!image && <div className="viewer-loading">Loading image…</div>}
+      {doc?.status === 'needs-review' && (
+        <div className="review-banner" role="status">
+          <strong>Needs review.</strong> {doc.auto?.reason || 'Check this outline.'}
+          <span className="review-keys">Enter accepts · fix it with the tools · X rejects the image</span>
+        </div>
+      )}
       {image && (
         <div className="world" style={{ width: image.width, height: image.height, transform: `matrix(${s},0,0,${s},${view.x},${view.y})` }}>
           <canvas ref={canvasRef} className="world-image" />
