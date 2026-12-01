@@ -97,6 +97,8 @@ interface State {
   setStatus(status: ImageStatus): void;
 
   addClass(name: string): ClassDef;
+  /** Add several classes at once (e.g. from a list in a file); names are used as given. */
+  addClasses(names: string[]): ClassDef[];
   updateClass(id: string, patch: Partial<Pick<ClassDef, 'name' | 'color'>>): void;
   deleteClass(id: string): void;
 
@@ -447,6 +449,20 @@ export const useStore = create<State>()((set, get) => {
       markProjectDirty({ ...project, classes: [...project.classes, cls] });
       if (!get().activeClassId) set({ activeClassId: cls.id });
       return cls;
+    },
+
+    addClasses(names) {
+      const { project } = get();
+      const classes = [...project.classes];
+      const added = names.map((name) => {
+        const cls: ClassDef = { id: newId(), name: name.trim(), color: nextClassColor(classes) };
+        classes.push(cls);
+        return cls;
+      });
+      if (!added.length) return added;
+      markProjectDirty({ ...project, classes });
+      if (!get().activeClassId) set({ activeClassId: added[0].id });
+      return added;
     },
 
     updateClass(id, patch) {

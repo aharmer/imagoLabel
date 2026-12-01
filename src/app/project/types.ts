@@ -156,6 +156,21 @@ export function shapeBounds(shape: Shape): BoxShape {
   return { type: 'box', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-/** Well-separated colours for new classes; cycles after the list runs out. */
+/** Well-separated colours for the first classes. */
 const PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#469990', '#dcbeff', '#9a6324', '#800000', '#aaffc3', '#808000', '#000075'];
-export const nextClassColor = (existing: ClassDef[]) => PALETTE[existing.length % PALETTE.length];
+
+function hslHex(hue: number, saturation: number, lightness: number) {
+  const s = saturation / 100;
+  const l = lightness / 100;
+  const k = (n: number) => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const channel = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return `#${[0, 8, 4].map((n) => channel(n).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The colour for the n-th class: the palette, then hues spread by the golden angle so long lists stay varied. */
+export function classColor(n: number) {
+  if (n < PALETTE.length) return PALETTE[n];
+  return hslHex((n * 137.508) % 360, 65, n % 2 ? 42 : 55);
+}
+export const nextClassColor = (existing: ClassDef[]) => classColor(existing.length);

@@ -3,6 +3,7 @@ import { useStore } from '../store';
 import { AutoMaskPanel } from './AutoMaskPanel';
 import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
+import { ClassListDialog } from './ClassListDialog';
 import type { ClassDef } from '../project/types';
 
 function ClassRow({ cls, index, count }: { cls: ClassDef; index: number; count: number }) {
@@ -90,6 +91,8 @@ export function SidePanel() {
   const selectedId = useStore((s) => s.selectedId);
   const [newName, setNewName] = useState('');
   const [dialog, setDialog] = useState<'export' | 'import' | null>(null);
+  const [classFile, setClassFile] = useState<File | null>(null);
+  const classFileRef = useRef<HTMLInputElement>(null);
   const { addClass, select, setTool, setAnnotationClass, deleteAnnotation } = useStore.getState();
 
   const counts = new Map<string, number>();
@@ -121,6 +124,20 @@ export function SidePanel() {
             Add
           </button>
         </form>
+        <button className="link-button small" onClick={() => classFileRef.current?.click()} title="Add many classes at once from a CSV or text file with one class name per line">
+          Add classes from a list…
+        </button>
+        <input
+          ref={classFileRef}
+          type="file"
+          accept=".csv,.txt,.tsv,text/csv,text/plain"
+          hidden
+          onChange={(e) => {
+            setClassFile(e.target.files?.[0] ?? null);
+            // Choosing the same file again should open the dialog again.
+            e.target.value = '';
+          }}
+        />
       </section>
 
       <section className="annotations">
@@ -178,6 +195,7 @@ export function SidePanel() {
 
       {dialog === 'export' && <ExportDialog onClose={() => setDialog(null)} />}
       {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} />}
+      {classFile && <ClassListDialog file={classFile} onClose={() => setClassFile(null)} />}
     </aside>
   );
 }

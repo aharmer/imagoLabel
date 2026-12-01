@@ -25,6 +25,8 @@ imagoLabel runs entirely in your browser: open a folder of images, click an obje
 2. Click **Open image folder…** and choose a folder of JPEG, PNG or WebP images.
 3. Add your classes on the right, pick the **Segment** tool (S) and click an object. The first time, the segmentation model (about 100 MB) downloads and is then cached by the browser.
 
+**Many classes?** Click **Add classes from a list…** under the classes and choose a CSV or text file with one class name per line (only the first column is read; a heading such as "class" or "species" is recognised and can be skipped). imagoLabel shows which names are new before adding them, and leaves out names that are already classes or appear twice.
+
 Annotations save automatically into a hidden `.imagoLabel` folder inside the image folder, so you can close the tab and carry on later; imagoLabel reopens at the image you were on. If the folder is open somewhere else (another tab, or a colleague on a shared drive), imagoLabel warns you before opening it.
 
 | Key | Action |
