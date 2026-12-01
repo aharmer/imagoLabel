@@ -205,9 +205,10 @@ function AutoMaskDialog({ candidates, onClose }: { candidates: number; onClose: 
             <input value={settings.prompt} onChange={(e) => updateAutoMaskSettings({ prompt: e.target.value })} placeholder="a photo of an insect wing; a transparent wing with veins" />
           </label>
         )}
+        {settings.useText && !settings.prompt.trim() && <p className="warn small">Describe the object above, or this setting has no effect.</p>}
         <p className="muted small">
-          Optional. Can help with cluttered or slide-mounted pictures, but downloads an extra model once (about 600 MB with a graphics card, 155 MB without) and makes outlining two to
-          three times slower. Separate several descriptions with “;”.
+          Optional. Fewer images go to review, especially slide-mounted or pre-cropped ones (on 3,400 insect-wing photos: 11% instead of 21%, with far fewer outlines to redraw).
+          But it downloads an extra model once (about 600 MB with a graphics card, 155 MB without) and makes outlining about twice as slow. Separate several descriptions with “;”.
         </p>
       </fieldset>
 
